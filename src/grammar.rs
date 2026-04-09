@@ -1,22 +1,22 @@
 /// Each token type has a unique ID
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
-pub struct TokenId(pub u32);
+pub struct TokenType(pub u32);
 
 /// Each AST node type has a unique ID
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
-pub struct AstNodeId(pub u32);
+pub struct AstNodeType(pub u32);
 
 /// A single entry in a grammar rule - either a token type or AST node type
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GrammarItem {
-    Token(TokenId),
-    AstNode(AstNodeId),
+    Token(TokenType),
+    AstNode(AstNodeType),
 }
 
 /// A grammar rule, a series of production items that are combined to produce a new AST node
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrammarRule {
-    pub result: AstNodeId,
+    pub result: AstNodeType,
     pub components: Vec<GrammarItem>,
 }
 

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::grammar::{GrammarRuleId, TokenId};
+use crate::grammar::{GrammarRuleId, TokenType};
 
 /// Represents an LR(0) item
 pub struct Lr0Item {
@@ -17,7 +17,7 @@ pub struct Lr1Item {
     /// Index into this grammar rule
     pub index: usize,
     /// Lookahead token type
-    pub lookahead: TokenId,
+    pub lookahead: TokenType,
 }
 
 /// Represents a LALR(1) item
@@ -27,5 +27,5 @@ pub struct LalrItem {
     /// Index into this grammar rule
     pub index: usize,
     /// Lookahead token types
-    pub lookaheads: HashSet<TokenId>,
+    pub lookaheads: HashSet<TokenType>,
 }
