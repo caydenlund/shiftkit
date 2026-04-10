@@ -4,6 +4,8 @@ use crate::grammar::{AstNodeType, Grammar, GrammarRuleId, HasTokenType, TokenTyp
 
 pub mod generator;
 
+pub use generator::{Ambiguity, AmbiguityKind};
+
 pub type StateId = usize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

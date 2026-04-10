@@ -6,8 +6,29 @@ use crate::lr::{
 };
 use crate::parser::{Action, Parser};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ambiguity {
+    pub state: usize,
+    pub token: TokenType,
+    pub kind: AmbiguityKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AmbiguityKind {
+    ReduceReduce {
+        rules: Vec<GrammarRuleId>,
+        chosen: GrammarRuleId,
+    },
+    ShiftReduce {
+        shift_items: Vec<Lr0Item>,
+        reduce_rules: Vec<GrammarRuleId>,
+    },
+}
+
 #[must_use]
-pub fn generate_parser<T: HasTokenType, A>(grammar: Grammar<T, A>) -> Parser<T, A> {
+pub fn generate_parser<T: HasTokenType, A>(grammar: Grammar<T, A>) -> (Parser<T, A>, Vec<Ambiguity>) {
+    let mut ambiguities = Vec::new();
+
     let generators = build_generators(&grammar);
     let first_sets = build_first_sets(&grammar, &generators);
 
@@ -113,29 +134,18 @@ pub fn generate_parser<T: HasTokenType, A>(grammar: Grammar<T, A>) -> Parser<T, 
 
         for (token_type, rules) in reductions {
             if rules.len() > 1 {
-                eprintln!(
-                    "Warning: REDUCE/REDUCE conflict in state {state_num} for token {token_type:?}"
-                );
-                for &rule_id in &rules {
-                    let rule = grammar.get_rule(rule_id);
-                    eprintln!(
-                        "         Rule {}: '{:?}' => {}",
-                        rule_id.0,
-                        rule.result,
-                        rule.components
-                            .iter()
-                            .map(|c| format!("'{c:?}'"))
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    );
-                }
+                ambiguities.push(Ambiguity {
+                    state: state_num,
+                    token: token_type,
+                    kind: AmbiguityKind::ReduceReduce {
+                        rules: rules.clone(),
+                        chosen: rules[0],
+                    },
+                });
             }
 
             if let Some(lr1_items) = shifts.get(&token_type) {
-                eprintln!(
-                    "Warning: SHIFT/REDUCE conflict in state {state_num} for token {token_type:?}"
-                );
-                let lr0_items = lr1_items
+                let shift_items = lr1_items
                     .iter()
                     .map(
                         |&Lr1Item {
@@ -144,44 +154,16 @@ pub fn generate_parser<T: HasTokenType, A>(grammar: Grammar<T, A>) -> Parser<T, 
                              lookahead: _,
                          }| Lr0Item::new(rule, index),
                     )
-                    .collect::<BTreeSet<_>>();
-                for Lr0Item {
-                    rule: rule_id,
-                    index,
-                } in lr0_items
-                {
-                    let rule = grammar.get_rule(rule_id);
-                    eprintln!(
-                        "         Rule {rule_id:?}: Shift '{:?}' => {}",
-                        rule.result,
-                        rule.components
-                            .iter()
-                            .take(index)
-                            .map(|c| format!("'{c:?}'"))
-                            .chain(std::iter::once(String::from(".")))
-                            .chain(
-                                rule.components
-                                    .iter()
-                                    .skip(index)
-                                    .map(|c| format!("'{c:?}'"))
-                            )
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    );
-                }
-                for &rule_id in &rules {
-                    let rule = grammar.get_rule(rule_id);
-                    eprintln!(
-                        "          Rule {}: Reduce '{:?}' => {}",
-                        rule_id.0,
-                        rule.result,
-                        rule.components
-                            .iter()
-                            .map(|c| format!("'{c:?}'"))
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    );
-                }
+                    .collect::<Vec<_>>();
+
+                ambiguities.push(Ambiguity {
+                    state: state_num,
+                    token: token_type,
+                    kind: AmbiguityKind::ShiftReduce {
+                        shift_items,
+                        reduce_rules: rules.clone(),
+                    },
+                });
             }
 
             if rules[0] == GrammarRuleId(0) {
@@ -192,11 +174,14 @@ pub fn generate_parser<T: HasTokenType, A>(grammar: Grammar<T, A>) -> Parser<T, 
         }
     }
 
-    Parser {
-        grammar,
-        goto_table,
-        action_table,
-    }
+    (
+        Parser {
+            grammar,
+            goto_table,
+            action_table,
+        },
+        ambiguities,
+    )
 }
 
 fn build_generators<T: HasTokenType, A>(
