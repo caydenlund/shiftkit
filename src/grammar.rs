@@ -7,7 +7,7 @@ pub struct TokenType(pub u32);
 pub struct AstNodeType(pub u32);
 
 /// A single entry in a grammar rule - either a token type or AST node type
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum GrammarItem {
     Token(TokenType),
     AstNode(AstNodeType),
@@ -86,6 +86,7 @@ pub trait HasTokenType {
 pub type ReductionFn<T, A> = fn(&[Index], &[T], &[A]) -> ReductionResult<A>;
 
 /// A grammar rule with its reduction function
+#[derive(Debug, Clone)]
 pub struct GrammarRule<T, A> {
     pub result: AstNodeType,
     pub components: Vec<GrammarItem>,
@@ -97,15 +98,24 @@ pub struct GrammarRule<T, A> {
 pub struct GrammarRuleId(pub usize);
 
 /// A grammar defined as a set of grammar rules
+#[derive(Clone)]
 pub struct Grammar<T, A> {
+    pub root_ast_node: AstNodeType,
     pub rules: Vec<GrammarRule<T, A>>,
 }
 
 impl<T, A> Grammar<T, A> {
     /// Create a new empty grammar
     #[must_use]
-    pub const fn new() -> Self {
-        Self { rules: Vec::new() }
+    pub fn new(root_ast_node: AstNodeType) -> Self {
+        Self {
+            rules: vec![GrammarRule {
+                result: root_ast_node,
+                components: vec![root_ast_node.into()],
+                reduction: |indices, _, _| ReductionResult::Forward(indices[0].as_ast_node_id()),
+            }],
+            root_ast_node,
+        }
     }
 
     /// Add a production rule to the grammar
@@ -122,21 +132,9 @@ impl<T, A> Grammar<T, A> {
         });
     }
 
-    /// Get the number of rules in the grammar
-    #[must_use]
-    pub const fn rule_count(&self) -> usize {
-        self.rules.len()
-    }
-
     /// Get a rule by its ID
     #[must_use]
     pub fn get_rule(&self, id: GrammarRuleId) -> &GrammarRule<T, A> {
         &self.rules[id.0]
-    }
-}
-
-impl<T, A> Default for Grammar<T, A> {
-    fn default() -> Self {
-        Self::new()
     }
 }

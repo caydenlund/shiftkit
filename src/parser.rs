@@ -1,13 +1,21 @@
-use crate::grammar::{Grammar, HasTokenType};
+use std::collections::HashMap;
 
-pub struct Parser<T: HasTokenType, A> {
-    pub grammar: Grammar<T, A>,
+use crate::grammar::{AstNodeType, Grammar, GrammarRuleId, HasTokenType, TokenType};
+
+pub mod generator;
+
+pub type StateId = usize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Action {
+    Shift(StateId),
+    Reduce(GrammarRuleId),
+    Accept,
 }
 
-impl<T: HasTokenType, A> Parser<T, A> {
-    /// Create a new parser from a grammar
-    #[must_use] 
-    pub const fn from_grammar(grammar: Grammar<T, A>) -> Self {
-        Self { grammar }
-    }
+#[derive(Clone)]
+pub struct Parser<T: HasTokenType, A> {
+    pub grammar: Grammar<T, A>,
+    pub goto_table: Vec<HashMap<AstNodeType, usize>>,
+    pub action_table: Vec<HashMap<TokenType, Action>>,
 }
