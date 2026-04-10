@@ -1,4 +1,4 @@
-use shiftkit::{grammar::*, parser::generator::generate_parser};
+use shiftkit::{extract, grammar::*, parser::generator::generate_parser, rule};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Token {
@@ -30,6 +30,18 @@ impl HasTokenType for Token {
         }
     }
 }
+
+// Token constants for cleaner grammar definitions
+const TOKEN_NUMBER: GrammarItem = GrammarItem::Token(TokenType(0));
+const TOKEN_PLUS: GrammarItem = GrammarItem::Token(TokenType(1));
+const TOKEN_MINUS: GrammarItem = GrammarItem::Token(TokenType(2));
+const TOKEN_STAR: GrammarItem = GrammarItem::Token(TokenType(3));
+const TOKEN_SLASH: GrammarItem = GrammarItem::Token(TokenType(4));
+const TOKEN_LPAREN: GrammarItem = GrammarItem::Token(TokenType(5));
+const TOKEN_RPAREN: GrammarItem = GrammarItem::Token(TokenType(6));
+const TOKEN_IDENTIFIER: GrammarItem = GrammarItem::Token(TokenType(7));
+const TOKEN_LET: GrammarItem = GrammarItem::Token(TokenType(8));
+const TOKEN_ASSIGN: GrammarItem = GrammarItem::Token(TokenType(9));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BinOp {
@@ -185,145 +197,84 @@ fn main() {
         grammar.add_rule(
             NODE_STATEMENT,
             &[NODE_EXPR.into()],
-            |indices, _tokens, _nodes| {
-                ReductionResult::NewNode(AstNode::Statement(Statement::Expr(
-                    indices[0].as_ast_node_id(),
-                )))
-            },
+            rule!(|list| AstNode::Statement(Statement::Expr(list.node(0)))),
         );
-        // statement => identifier ASSIGN expr
+        // statement => IDENTIFIER ASSIGN expr
         grammar.add_rule(
             NODE_STATEMENT,
-            &[
-                Token::Identifier("".into()).token_type().into(),
-                Token::Assign.token_type().into(),
-                NODE_EXPR.into(),
-            ],
-            |indices, tokens, _nodes| {
-                let Token::Identifier(i) = &tokens[indices[0].as_token_id().0] else {
-                    unreachable!()
-                };
-                ReductionResult::NewNode(AstNode::Statement(Statement::Assign(
-                    i.clone(),
-                    indices[2].as_ast_node_id(),
-                )))
-            },
+            &[TOKEN_IDENTIFIER, TOKEN_ASSIGN, NODE_EXPR.into()],
+            rule!(|list| {
+                let name = extract!(list.token(0), Token::Identifier(s) => s.clone());
+                AstNode::Statement(Statement::Assign(name, list.node(2)))
+            }),
         );
         // expr => expr_sum
         grammar.add_rule(
             NODE_EXPR,
             &[NODE_EXPR_SUM.into()],
-            |indices, _tokens, _nodes| ReductionResult::Forward(indices[0].as_ast_node_id()),
+            rule!(|list| list.node(0)),
         );
         // expr_sum => expr_product
         grammar.add_rule(
             NODE_EXPR_SUM,
             &[NODE_EXPR_PRODUCT.into()],
-            |indices, _tokens, _nodes| ReductionResult::Forward(indices[0].as_ast_node_id()),
+            rule!(|list| list.node(0)),
         );
         // expr_product => expr_atom
         grammar.add_rule(
             NODE_EXPR_PRODUCT,
             &[NODE_EXPR_ATOM.into()],
-            |indices, _tokens, _nodes| ReductionResult::Forward(indices[0].as_ast_node_id()),
+            rule!(|list| list.node(0)),
         );
         // expr_atom => IDENTIFIER
         grammar.add_rule(
             NODE_EXPR_ATOM,
-            &[Token::Identifier("".into()).token_type().into()],
-            |indices, tokens, _nodes| {
-                let Token::Identifier(i) = &tokens[indices[0].as_token_id().0] else {
-                    unreachable!()
-                };
-                ReductionResult::NewNode(AstNode::Expr(Expr::Identifier(i.clone())))
-            },
+            &[TOKEN_IDENTIFIER],
+            rule!(|list| {
+                let name = extract!(list.token(0), Token::Identifier(s) => s.clone());
+                AstNode::Expr(Expr::Identifier(name))
+            }),
         );
         // expr_atom => NUMBER
         grammar.add_rule(
             NODE_EXPR_ATOM,
-            &[Token::Number(0).token_type().into()],
-            |indices, tokens, _nodes| {
-                let Token::Number(n) = &tokens[indices[0].as_token_id().0] else {
-                    unreachable!()
-                };
-                ReductionResult::NewNode(AstNode::Expr(Expr::Number(*n)))
-            },
+            &[TOKEN_NUMBER],
+            rule!(|list| {
+                let n = extract!(list.token(0), Token::Number(n) => *n);
+                AstNode::Expr(Expr::Number(n))
+            }),
         );
-        // expr_atom => ( expr )
+        // expr_atom => LPAREN expr RPAREN
         grammar.add_rule(
             NODE_EXPR_ATOM,
-            &[
-                Token::LParen.token_type().into(),
-                NODE_EXPR.into(),
-                Token::RParen.token_type().into(),
-            ],
-            |indices, _tokens, _nodes| ReductionResult::Forward(indices[1].as_ast_node_id()),
+            &[TOKEN_LPAREN, NODE_EXPR.into(), TOKEN_RPAREN],
+            rule!(|list| list.node(1)),
         );
 
-        // expr_sum => expr_sum + expr_product
+        // expr_sum => expr_sum PLUS expr_product
         grammar.add_rule(
             NODE_EXPR_SUM,
-            &[
-                NODE_EXPR_SUM.into(),
-                Token::Plus.token_type().into(),
-                NODE_EXPR_PRODUCT.into(),
-            ],
-            |indices, _tokens, _nodes| {
-                ReductionResult::NewNode(AstNode::Expr(Expr::BinOp(
-                    indices[0].as_ast_node_id(),
-                    BinOp::Add,
-                    indices[2].as_ast_node_id(),
-                )))
-            },
+            &[NODE_EXPR_SUM.into(), TOKEN_PLUS, NODE_EXPR_PRODUCT.into()],
+            rule!(|list| AstNode::Expr(Expr::BinOp(list.node(0), BinOp::Add, list.node(2)))),
         );
-        // expr_sum => expr_sum - expr_product
+        // expr_sum => expr_sum MINUS expr_product
         grammar.add_rule(
             NODE_EXPR_SUM,
-            &[
-                NODE_EXPR_SUM.into(),
-                Token::Minus.token_type().into(),
-                NODE_EXPR_PRODUCT.into(),
-            ],
-            |indices, _tokens, _nodes| {
-                ReductionResult::NewNode(AstNode::Expr(Expr::BinOp(
-                    indices[0].as_ast_node_id(),
-                    BinOp::Sub,
-                    indices[2].as_ast_node_id(),
-                )))
-            },
+            &[NODE_EXPR_SUM.into(), TOKEN_MINUS, NODE_EXPR_PRODUCT.into()],
+            rule!(|list| AstNode::Expr(Expr::BinOp(list.node(0), BinOp::Sub, list.node(2)))),
         );
 
-        // expr_product => expr_product * expr_atom
+        // expr_product => expr_product STAR expr_atom
         grammar.add_rule(
             NODE_EXPR_PRODUCT,
-            &[
-                NODE_EXPR_PRODUCT.into(),
-                Token::Star.token_type().into(),
-                NODE_EXPR_ATOM.into(),
-            ],
-            |indices, _tokens, _nodes| {
-                ReductionResult::NewNode(AstNode::Expr(Expr::BinOp(
-                    indices[0].as_ast_node_id(),
-                    BinOp::Mul,
-                    indices[2].as_ast_node_id(),
-                )))
-            },
+            &[NODE_EXPR_PRODUCT.into(), TOKEN_STAR, NODE_EXPR_ATOM.into()],
+            rule!(|list| AstNode::Expr(Expr::BinOp(list.node(0), BinOp::Mul, list.node(2)))),
         );
-        // expr_product => expr_product / expr_athm
+        // expr_product => expr_product SLASH expr_atom
         grammar.add_rule(
             NODE_EXPR_PRODUCT,
-            &[
-                NODE_EXPR_PRODUCT.into(),
-                Token::Slash.token_type().into(),
-                NODE_EXPR_ATOM.into(),
-            ],
-            |indices, _tokens, _nodes| {
-                ReductionResult::NewNode(AstNode::Expr(Expr::BinOp(
-                    indices[0].as_ast_node_id(),
-                    BinOp::Div,
-                    indices[2].as_ast_node_id(),
-                )))
-            },
+            &[NODE_EXPR_PRODUCT.into(), TOKEN_SLASH, NODE_EXPR_ATOM.into()],
+            rule!(|list| AstNode::Expr(Expr::BinOp(list.node(0), BinOp::Div, list.node(2)))),
         );
 
         grammar

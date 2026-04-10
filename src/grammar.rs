@@ -1,3 +1,5 @@
+pub mod builder;
+
 /// Each token type has a unique ID
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TokenType(pub u32);
