@@ -1,47 +1,230 @@
 use shiftkit::{extract, grammar::*, parser::generator::generate_parser, rule};
+use std::io::{self, Write};
+use std::iter::Peekable;
+use std::str::Chars;
+
+// ============================================================================
+// Lexer
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LexError {
+    UnexpectedChar(char, usize),
+}
+
+struct Lexer<'a> {
+    chars: Peekable<Chars<'a>>,
+    position: usize,
+}
+
+impl<'a> Lexer<'a> {
+    fn new(input: &'a str) -> Self {
+        Self {
+            chars: input.chars().peekable(),
+            position: 0,
+        }
+    }
+
+    fn advance(&mut self) -> Option<char> {
+        let c = self.chars.next()?;
+        self.position += c.len_utf8();
+        Some(c)
+    }
+
+    fn peek(&mut self) -> Option<&char> {
+        self.chars.peek()
+    }
+
+    fn skip_whitespace(&mut self) {
+        while let Some(&c) = self.peek() {
+            if c.is_whitespace() {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn read_number(&mut self, first: char) -> String {
+        let mut num = String::new();
+        num.push(first);
+
+        while let Some(&c) = self.peek() {
+            if c.is_ascii_digit() {
+                num.push(c);
+                self.advance();
+            } else {
+                break;
+            }
+        }
+
+        num
+    }
+
+    fn read_identifier(&mut self, first: char) -> String {
+        let mut ident = String::new();
+        ident.push(first);
+
+        while let Some(&c) = self.peek() {
+            if c.is_alphanumeric() || c == '_' {
+                ident.push(c);
+                self.advance();
+            } else {
+                break;
+            }
+        }
+
+        ident
+    }
+
+    const fn position(&self) -> usize {
+        self.position
+    }
+}
+
+trait Tokenize: Sized {
+    fn tokenize(lexer: &mut Lexer) -> Result<Option<Self>, LexError>;
+}
+
+fn tokenize_all<T: Tokenize>(input: &str) -> Result<Vec<T>, LexError> {
+    let mut lexer = Lexer::new(input);
+    let mut tokens = Vec::new();
+
+    while let Some(token) = T::tokenize(&mut lexer)? {
+        tokens.push(token);
+    }
+
+    Ok(tokens)
+}
+
+// ============================================================================
+// Token Types
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Keyword {
+    Let,
+    Fn,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Punctuation {
+    Assign,    // '='
+    Plus,      // '+'
+    Minus,     // '-'
+    Star,      // '*'
+    Slash,     // '/'
+    LParen,    // '('
+    RParen,    // ')'
+    Semicolon, // ';'
+}
+
+const TOKEN_NUMBER: TokenType = TokenType(0);
+const TOKEN_IDENTIFIER: TokenType = TokenType(1);
+
+const TOKEN_KEYWORD_LET: TokenType = TokenType(2);
+const TOKEN_KEYWORD_FN: TokenType = TokenType(3);
+
+const TOKEN_PUNCTUATION_ASSIGN: TokenType = TokenType(4);
+const TOKEN_PUNCTUATION_PLUS: TokenType = TokenType(5);
+const TOKEN_PUNCTUATION_MINUS: TokenType = TokenType(6);
+const TOKEN_PUNCTUATION_STAR: TokenType = TokenType(7);
+const TOKEN_PUNCTUATION_SLASH: TokenType = TokenType(8);
+const TOKEN_PUNCTUATION_LPAREN: TokenType = TokenType(9);
+const TOKEN_PUNCTUATION_RPAREN: TokenType = TokenType(10);
+const TOKEN_PUNCTUATION_SEMICOLON: TokenType = TokenType(11);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Token {
     Number(i64),
     Identifier(String),
-    Let,    // 'let'
-    Assign, // '='
-    Plus,   // '+'
-    Minus,  // '-'
-    Star,   // '*'
-    Slash,  // '/'
-    LParen, // '('
-    RParen, // ')'
+    Keyword(Keyword),
+    Punctuation(Punctuation),
 }
 
 impl HasTokenType for Token {
     fn token_type(&self) -> TokenType {
         match self {
-            Token::Number(_) => TokenType(0),
-            Token::Plus => TokenType(1),
-            Token::Minus => TokenType(2),
-            Token::Star => TokenType(3),
-            Token::Slash => TokenType(4),
-            Token::LParen => TokenType(5),
-            Token::RParen => TokenType(6),
-            Token::Identifier(_) => TokenType(7),
-            Token::Let => TokenType(8),
-            Token::Assign => TokenType(9),
+            Token::Number(_) => TOKEN_NUMBER,
+            Token::Identifier(_) => TOKEN_IDENTIFIER,
+
+            Token::Keyword(Keyword::Let) => TOKEN_KEYWORD_LET,
+            Token::Keyword(Keyword::Fn) => TOKEN_KEYWORD_FN,
+
+            Token::Punctuation(Punctuation::Assign) => TOKEN_PUNCTUATION_ASSIGN,
+            Token::Punctuation(Punctuation::Plus) => TOKEN_PUNCTUATION_PLUS,
+            Token::Punctuation(Punctuation::Minus) => TOKEN_PUNCTUATION_MINUS,
+            Token::Punctuation(Punctuation::Star) => TOKEN_PUNCTUATION_STAR,
+            Token::Punctuation(Punctuation::Slash) => TOKEN_PUNCTUATION_SLASH,
+            Token::Punctuation(Punctuation::LParen) => TOKEN_PUNCTUATION_LPAREN,
+            Token::Punctuation(Punctuation::RParen) => TOKEN_PUNCTUATION_RPAREN,
+            Token::Punctuation(Punctuation::Semicolon) => TOKEN_PUNCTUATION_SEMICOLON,
         }
     }
 }
 
-// Token constants for cleaner grammar definitions
-const TOKEN_NUMBER: GrammarItem = GrammarItem::Token(TokenType(0));
-const TOKEN_PLUS: GrammarItem = GrammarItem::Token(TokenType(1));
-const TOKEN_MINUS: GrammarItem = GrammarItem::Token(TokenType(2));
-const TOKEN_STAR: GrammarItem = GrammarItem::Token(TokenType(3));
-const TOKEN_SLASH: GrammarItem = GrammarItem::Token(TokenType(4));
-const TOKEN_LPAREN: GrammarItem = GrammarItem::Token(TokenType(5));
-const TOKEN_RPAREN: GrammarItem = GrammarItem::Token(TokenType(6));
-const TOKEN_IDENTIFIER: GrammarItem = GrammarItem::Token(TokenType(7));
-const TOKEN_LET: GrammarItem = GrammarItem::Token(TokenType(8));
-const TOKEN_ASSIGN: GrammarItem = GrammarItem::Token(TokenType(9));
+impl Tokenize for Token {
+    fn tokenize(lexer: &mut Lexer) -> Result<Option<Self>, LexError> {
+        lexer.skip_whitespace();
+
+        let Some(&c) = lexer.peek() else {
+            return Ok(None);
+        };
+
+        let token = match c {
+            '0'..='9' => {
+                let first = lexer.advance().unwrap();
+                let num_str = lexer.read_number(first);
+                let num = num_str.parse::<i64>().expect("valid number");
+                Token::Number(num)
+            }
+            'a'..='z' | 'A'..='Z' | '_' => {
+                let first = lexer.advance().unwrap();
+                let ident = lexer.read_identifier(first);
+                match ident.as_str() {
+                    "let" => Token::Keyword(Keyword::Let),
+                    "fn" => Token::Keyword(Keyword::Fn),
+                    _ => Token::Identifier(ident),
+                }
+            }
+            '=' => {
+                lexer.advance();
+                Token::Punctuation(Punctuation::Assign)
+            }
+            '+' => {
+                lexer.advance();
+                Token::Punctuation(Punctuation::Plus)
+            }
+            '-' => {
+                lexer.advance();
+                Token::Punctuation(Punctuation::Minus)
+            }
+            '*' => {
+                lexer.advance();
+                Token::Punctuation(Punctuation::Star)
+            }
+            '/' => {
+                lexer.advance();
+                Token::Punctuation(Punctuation::Slash)
+            }
+            '(' => {
+                lexer.advance();
+                Token::Punctuation(Punctuation::LParen)
+            }
+            ')' => {
+                lexer.advance();
+                Token::Punctuation(Punctuation::RParen)
+            }
+            ';' => {
+                lexer.advance();
+                Token::Punctuation(Punctuation::Semicolon)
+            }
+            _ => return Err(LexError::UnexpectedChar(c, lexer.position())),
+        };
+
+        Ok(Some(token))
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BinOp {
@@ -70,28 +253,32 @@ enum Statement {
 enum AstNode {
     Expr(Expr),
     Statement(Statement),
+    Statements(Statement, Option<AstNodeId>),
 }
 
-const NODE_STATEMENT: AstNodeType = AstNodeType(0);
-const NODE_EXPR: AstNodeType = AstNodeType(1);
+const NODE_STATEMENTS: AstNodeType = AstNodeType(0);
+const NODE_STATEMENT: AstNodeType = AstNodeType(1);
+const NODE_EXPR: AstNodeType = AstNodeType(2);
 
-const NODE_EXPR_ATOM: AstNodeType = AstNodeType(2);
-const NODE_EXPR_PRODUCT: AstNodeType = AstNodeType(3);
-const NODE_EXPR_SUM: AstNodeType = AstNodeType(4);
+const NODE_EXPR_ATOM: AstNodeType = AstNodeType(3);
+const NODE_EXPR_PRODUCT: AstNodeType = AstNodeType(4);
+const NODE_EXPR_SUM: AstNodeType = AstNodeType(5);
 
 fn display_token_type(token_type: TokenType) -> String {
     match token_type {
-        t if t == Token::Number(0).token_type() => String::from("NUMBER"),
-        t if t == Token::Plus.token_type() => String::from("PLUS"),
-        t if t == Token::Minus.token_type() => String::from("MINUS"),
-        t if t == Token::Star.token_type() => String::from("STAR"),
-        t if t == Token::Slash.token_type() => String::from("SLASH"),
-        t if t == Token::LParen.token_type() => String::from("LPAREN"),
-        t if t == Token::RParen.token_type() => String::from("RPAREN"),
-        t if t == Token::Identifier("".into()).token_type() => String::from("IDENTIFIER"),
-        t if t == Token::Let.token_type() => String::from("LET"),
-        t if t == Token::Assign.token_type() => String::from("ASSIGN"),
-        t if t == TokenType(u32::MAX) => String::from("EOF"),
+        TOKEN_NUMBER => "NUMBER".into(),
+        TOKEN_IDENTIFIER => "IDENTIFIER".into(),
+
+        TOKEN_KEYWORD_LET => "KEYWORD_LET".into(),
+        TOKEN_KEYWORD_FN => "KEYWORD_FN".into(),
+
+        TOKEN_PUNCTUATION_ASSIGN => "PUNCTUATION_ASSIGN".into(),
+        TOKEN_PUNCTUATION_PLUS => "PUNCTUATION_PLUS".into(),
+        TOKEN_PUNCTUATION_MINUS => "PUNCTUATION_MINUS".into(),
+        TOKEN_PUNCTUATION_STAR => "PUNCTUATION_STAR".into(),
+        TOKEN_PUNCTUATION_SLASH => "PUNCTUATION_SLASH".into(),
+        TOKEN_PUNCTUATION_LPAREN => "PUNCTUATION_LPAREN".into(),
+        TOKEN_PUNCTUATION_RPAREN => "PUNCTUATION_RPAREN".into(),
         TokenType(t) => format!("TOKEN({t})"),
     }
 }
@@ -182,17 +369,67 @@ fn display_statement(ast_nodes: &[AstNode], statement: &Statement) -> String {
         }
     }
 }
+fn display_statements(
+    ast_nodes: &[AstNode],
+    statement: &Statement,
+    statements: &Option<AstNodeId>,
+) -> String {
+    if let Some(statements) = statements {
+        let (s, ss) = extract!(&ast_nodes[statements.0], AstNode::Statements(s, ss) => (s, ss));
+        format!(
+            "{}; {}",
+            display_statements(ast_nodes, s, ss),
+            display_statement(ast_nodes, statement)
+        )
+    } else {
+        display_statement(ast_nodes, statement)
+    }
+}
 
 fn display_ast(ast_nodes: &[AstNode], node_id: AstNodeId) -> String {
     match &ast_nodes[node_id.0] {
         AstNode::Expr(expr) => display_expr(ast_nodes, expr),
         AstNode::Statement(statement) => display_statement(ast_nodes, statement),
+        AstNode::Statements(statement, statements) => {
+            display_statements(ast_nodes, statement, statements)
+        }
     }
 }
 
 fn main() {
     let grammar = {
-        let mut grammar: Grammar<Token, AstNode> = Grammar::new(NODE_STATEMENT);
+        let mut grammar: Grammar<Token, AstNode> = Grammar::new(NODE_STATEMENTS);
+        // statements => statement
+        grammar.add_rule(
+            NODE_STATEMENTS,
+            &[NODE_STATEMENT.into()],
+            rule!(|list| {
+                let statement =
+                    extract!(list.ast_node(0), AstNode::Statement(statement) => statement);
+                AstNode::Statements(statement.clone(), None)
+            }),
+        );
+        // statements => statements SEMICOLON
+        grammar.add_rule(
+            NODE_STATEMENTS,
+            &[NODE_STATEMENTS.into(), TOKEN_PUNCTUATION_SEMICOLON.into()],
+            rule!(|list| list.node(0)),
+        );
+        // statements => statements SEMICOLON statement
+        grammar.add_rule(
+            NODE_STATEMENTS,
+            &[
+                NODE_STATEMENTS.into(),
+                TOKEN_PUNCTUATION_SEMICOLON.into(),
+                NODE_STATEMENT.into(),
+            ],
+            rule!(|list| {
+                let statement =
+                    extract!(list.ast_node(2), AstNode::Statement(statement) => statement);
+                AstNode::Statements(statement.clone(), Some(list.node(0)))
+            }),
+        );
+
         // statement => expr
         grammar.add_rule(
             NODE_STATEMENT,
@@ -202,12 +439,17 @@ fn main() {
         // statement => IDENTIFIER ASSIGN expr
         grammar.add_rule(
             NODE_STATEMENT,
-            &[TOKEN_IDENTIFIER, TOKEN_ASSIGN, NODE_EXPR.into()],
+            &[
+                TOKEN_IDENTIFIER.into(),
+                TOKEN_PUNCTUATION_ASSIGN.into(),
+                NODE_EXPR.into(),
+            ],
             rule!(|list| {
                 let name = extract!(list.token(0), Token::Identifier(s) => s.clone());
                 AstNode::Statement(Statement::Assign(name, list.node(2)))
             }),
         );
+
         // expr => expr_sum
         grammar.add_rule(
             NODE_EXPR,
@@ -229,7 +471,7 @@ fn main() {
         // expr_atom => IDENTIFIER
         grammar.add_rule(
             NODE_EXPR_ATOM,
-            &[TOKEN_IDENTIFIER],
+            &[TOKEN_IDENTIFIER.into()],
             rule!(|list| {
                 let name = extract!(list.token(0), Token::Identifier(s) => s.clone());
                 AstNode::Expr(Expr::Identifier(name))
@@ -238,7 +480,7 @@ fn main() {
         // expr_atom => NUMBER
         grammar.add_rule(
             NODE_EXPR_ATOM,
-            &[TOKEN_NUMBER],
+            &[TOKEN_NUMBER.into()],
             rule!(|list| {
                 let n = extract!(list.token(0), Token::Number(n) => *n);
                 AstNode::Expr(Expr::Number(n))
@@ -247,33 +489,53 @@ fn main() {
         // expr_atom => LPAREN expr RPAREN
         grammar.add_rule(
             NODE_EXPR_ATOM,
-            &[TOKEN_LPAREN, NODE_EXPR.into(), TOKEN_RPAREN],
+            &[
+                TOKEN_PUNCTUATION_LPAREN.into(),
+                NODE_EXPR.into(),
+                TOKEN_PUNCTUATION_RPAREN.into(),
+            ],
             rule!(|list| list.node(1)),
         );
 
         // expr_sum => expr_sum PLUS expr_product
         grammar.add_rule(
             NODE_EXPR_SUM,
-            &[NODE_EXPR_SUM.into(), TOKEN_PLUS, NODE_EXPR_PRODUCT.into()],
+            &[
+                NODE_EXPR_SUM.into(),
+                TOKEN_PUNCTUATION_PLUS.into(),
+                NODE_EXPR_PRODUCT.into(),
+            ],
             rule!(|list| AstNode::Expr(Expr::BinOp(list.node(0), BinOp::Add, list.node(2)))),
         );
         // expr_sum => expr_sum MINUS expr_product
         grammar.add_rule(
             NODE_EXPR_SUM,
-            &[NODE_EXPR_SUM.into(), TOKEN_MINUS, NODE_EXPR_PRODUCT.into()],
+            &[
+                NODE_EXPR_SUM.into(),
+                TOKEN_PUNCTUATION_MINUS.into(),
+                NODE_EXPR_PRODUCT.into(),
+            ],
             rule!(|list| AstNode::Expr(Expr::BinOp(list.node(0), BinOp::Sub, list.node(2)))),
         );
 
         // expr_product => expr_product STAR expr_atom
         grammar.add_rule(
             NODE_EXPR_PRODUCT,
-            &[NODE_EXPR_PRODUCT.into(), TOKEN_STAR, NODE_EXPR_ATOM.into()],
+            &[
+                NODE_EXPR_PRODUCT.into(),
+                TOKEN_PUNCTUATION_STAR.into(),
+                NODE_EXPR_ATOM.into(),
+            ],
             rule!(|list| AstNode::Expr(Expr::BinOp(list.node(0), BinOp::Mul, list.node(2)))),
         );
         // expr_product => expr_product SLASH expr_atom
         grammar.add_rule(
             NODE_EXPR_PRODUCT,
-            &[NODE_EXPR_PRODUCT.into(), TOKEN_SLASH, NODE_EXPR_ATOM.into()],
+            &[
+                NODE_EXPR_PRODUCT.into(),
+                TOKEN_PUNCTUATION_SLASH.into(),
+                NODE_EXPR_ATOM.into(),
+            ],
             rule!(|list| AstNode::Expr(Expr::BinOp(list.node(0), BinOp::Div, list.node(2)))),
         );
 
@@ -331,132 +593,42 @@ fn main() {
         .enumerate()
         .for_each(|(id, r)| println!("    {id}: {}", display_rule(r)));
 
-    println!("\nTesting parser:");
+    loop {
+        print!("> ");
+        io::stdout().flush().unwrap();
 
-    // Test: 2 + 3 * 4
-    let tokens = vec![
-        Token::Number(2),
-        Token::Plus,
-        Token::Number(3),
-        Token::Star,
-        Token::Number(4),
-    ];
+        let mut input = String::new();
+        match io::stdin().read_line(&mut input) {
+            Ok(0) => break, // EOF
+            Ok(_) => {
+                let input = input.trim();
+                if input.is_empty() {
+                    continue;
+                }
 
-    match parser.parse(&tokens) {
-        Ok((root_id, ast_nodes)) => {
-            println!("Parse successful!");
-            println!("Expression: {}", display_ast(&ast_nodes, root_id));
-        }
-        Err(e) => {
-            eprintln!("Parse error: {:?}", e);
-        }
-    }
+                // Tokenize
+                let tokens = match tokenize_all::<Token>(input) {
+                    Ok(tokens) => tokens,
+                    Err(e) => {
+                        eprintln!("Lexer error: {:?}", e);
+                        continue;
+                    }
+                };
 
-    // Test: (5 - 1) * 2
-    let tokens2 = vec![
-        Token::LParen,
-        Token::Number(5),
-        Token::Minus,
-        Token::Number(1),
-        Token::RParen,
-        Token::Star,
-        Token::Number(2),
-    ];
-
-    match parser.parse(&tokens2) {
-        Ok((root_id, ast_nodes)) => {
-            println!("\nParse successful!");
-            println!("Expression: {}", display_ast(&ast_nodes, root_id));
-        }
-        Err(e) => {
-            eprintln!("Parse error: {:?}", e);
-        }
-    }
-
-    // Test: (5 * 2
-    let tokens2 = vec![
-        Token::LParen,
-        Token::Number(5),
-        Token::Star,
-        Token::Number(2),
-    ];
-
-    match parser.parse(&tokens2) {
-        Ok((root_id, ast_nodes)) => {
-            println!("\nParse successful!");
-            println!("Expression: {}", display_ast(&ast_nodes, root_id));
-        }
-        Err(e) => {
-            eprintln!("Parse error: {:?}", e);
-        }
-    }
-
-    // Test: 5 * 2 +
-    let tokens2 = vec![Token::Number(5), Token::Star, Token::Number(2), Token::Plus];
-
-    match parser.parse(&tokens2) {
-        Ok((root_id, ast_nodes)) => {
-            println!("\nParse successful!");
-            println!("Expression: {}", display_ast(&ast_nodes, root_id));
-        }
-        Err(e) => {
-            eprintln!("Parse error: {:?}", e);
-        }
-    }
-
-    // Test: / 5 * 2
-    let tokens2 = vec![
-        Token::Slash,
-        Token::Number(5),
-        Token::Star,
-        Token::Number(2),
-    ];
-
-    match parser.parse(&tokens2) {
-        Ok((root_id, ast_nodes)) => {
-            println!("\nParse successful!");
-            println!("Expression: {}", display_ast(&ast_nodes, root_id));
-        }
-        Err(e) => {
-            eprintln!("Parse error: {:?}", e);
-        }
-    }
-
-    // Test: 1 / 5 * 2
-    let tokens2 = vec![
-        Token::Number(1),
-        Token::Slash,
-        Token::Number(5),
-        Token::Star,
-        Token::Number(2),
-    ];
-
-    match parser.parse(&tokens2) {
-        Ok((root_id, ast_nodes)) => {
-            println!("\nParse successful!");
-            println!("Expression: {}", display_ast(&ast_nodes, root_id));
-        }
-        Err(e) => {
-            eprintln!("Parse error: {:?}", e);
-        }
-    }
-
-    // Test: x = 5 * 3
-    let tokens3 = vec![
-        Token::Identifier("x".into()),
-        Token::Assign,
-        Token::Number(5),
-        Token::Star,
-        Token::Number(3),
-    ];
-
-    match parser.parse(&tokens3) {
-        Ok((root_id, ast_nodes)) => {
-            println!("\nParse successful!");
-            println!("Expression: {}", display_ast(&ast_nodes, root_id));
-        }
-        Err(e) => {
-            eprintln!("Parse error: {:?}", e);
+                // Parse
+                match parser.parse(&tokens) {
+                    Ok((root_id, ast_nodes)) => {
+                        println!("Ok - '{}'", display_ast(&ast_nodes, root_id));
+                    }
+                    Err(e) => {
+                        eprintln!("Parse error: {:?}", e);
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("Error reading input: {}", e);
+                break;
+            }
         }
     }
 }
