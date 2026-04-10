@@ -26,7 +26,9 @@ pub enum AmbiguityKind {
 }
 
 #[must_use]
-pub fn generate_parser<T: HasTokenType, A>(grammar: Grammar<T, A>) -> (Parser<T, A>, Vec<Ambiguity>) {
+pub fn generate_parser<T: HasTokenType, A>(
+    grammar: Grammar<T, A>,
+) -> (Parser<T, A>, Vec<Ambiguity>) {
     let mut ambiguities = Vec::new();
 
     let generators = build_generators(&grammar);
@@ -188,7 +190,7 @@ fn build_generators<T: HasTokenType, A>(
     grammar: &Grammar<T, A>,
 ) -> HashMap<AstNodeType, Vec<GrammarRuleId>> {
     let mut generators: HashMap<_, Vec<_>> = HashMap::new();
-    for (id, rule) in grammar.rules.iter().enumerate() {
+    for (id, rule) in grammar.rules.iter().enumerate().skip(1) {
         generators
             .entry(rule.result)
             .or_default()

@@ -111,6 +111,23 @@ fn display_lr0_item<T: HasTokenType, A>(grammar_rule: &GrammarRule<T, A>, index:
     )
 }
 
+fn display_ast(ast_nodes: &[AstNode], node_id: AstNodeId) -> String {
+    match ast_nodes[node_id.0] {
+        AstNode::Number(n) => format!("{n}"),
+        AstNode::BinOp(left_id, op, right_id) => {
+            let left = display_ast(ast_nodes, left_id);
+            let right = display_ast(ast_nodes, right_id);
+            let op_str = match op {
+                BinOp::Add => "+",
+                BinOp::Sub => "-",
+                BinOp::Mul => "*",
+                BinOp::Div => "/",
+            };
+            format!("({left} {op_str} {right})")
+        }
+    }
+}
+
 fn main() {
     let grammar = {
         let mut grammar: Grammar<Token, AstNode> = Grammar::new(NODE_SUM);
@@ -257,4 +274,46 @@ fn main() {
         .iter()
         .enumerate()
         .for_each(|(id, r)| println!("    {id}: {}", display_rule(r)));
+
+    println!("\nTesting parser:");
+
+    // Test: 2 + 3 * 4
+    let tokens = vec![
+        Token::Number(2),
+        Token::Plus,
+        Token::Number(3),
+        Token::Star,
+        Token::Number(4),
+    ];
+
+    match parser.parse(&tokens) {
+        Ok((root_id, ast_nodes)) => {
+            println!("Parse successful!");
+            println!("Expression: {}", display_ast(&ast_nodes, root_id));
+        }
+        Err(e) => {
+            eprintln!("Parse error: {:?}", e);
+        }
+    }
+
+    // Test: (5 - 1) * 2
+    let tokens2 = vec![
+        Token::LParen,
+        Token::Number(5),
+        Token::Minus,
+        Token::Number(1),
+        Token::RParen,
+        Token::Star,
+        Token::Number(2),
+    ];
+
+    match parser.parse(&tokens2) {
+        Ok((root_id, ast_nodes)) => {
+            println!("\nParse successful!");
+            println!("Expression: {}", display_ast(&ast_nodes, root_id));
+        }
+        Err(e) => {
+            eprintln!("Parse error: {:?}", e);
+        }
+    }
 }
