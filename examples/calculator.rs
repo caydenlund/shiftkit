@@ -1,3 +1,15 @@
+//! Calculator REPL Example
+//!
+//! This example demonstrates how to use ShiftKit to build a simple calculator
+//! with an interactive REPL. It includes:
+//!
+//! - A simple lexer for tokenizing input
+//! - A grammar for arithmetic expressions with proper precedence
+//! - Support for variables and semicolon-separated statements
+//! - An interactive read-eval-print loop
+//!
+//! Run with: `cargo run --example calculator`
+
 use shiftkit::{extract, grammar::*, parser::generator::generate_parser, rule};
 use std::io::{self, Write};
 use std::iter::Peekable;
