@@ -29,6 +29,8 @@ pub enum AmbiguityKind {
 pub fn generate_parser<T: HasTokenType, A>(
     grammar: Grammar<T, A>,
 ) -> (Parser<T, A>, Vec<Ambiguity>) {
+    validate_token_types(&grammar);
+
     let generators = build_generators(&grammar);
     let first_sets = build_first_sets(&grammar, &generators);
 
@@ -248,6 +250,29 @@ fn populate_action_table(
     }
 }
 
+fn validate_token_types<T: HasTokenType, A>(grammar: &Grammar<T, A>) {
+    for rule in &grammar.rules {
+        for component in &rule.components {
+            if let GrammarItem::Token(token_type) = component {
+                assert!(
+                    *token_type != TOKEN_EOF,
+                    "Grammar uses reserved token type TokenType({}). \
+                    This value is reserved for internal EOF representation. \
+                    Please use a different token type value.",
+                    u32::MAX
+                );
+                assert!(
+                    *token_type != TOKEN_SPECIAL,
+                    "Grammar uses reserved token type TokenType({}). \
+                    This value is reserved for internal lookahead propagation. \
+                    Please use a different token type value.",
+                    u32::MAX - 1
+                );
+            }
+        }
+    }
+}
+
 fn build_generators<T: HasTokenType, A>(
     grammar: &Grammar<T, A>,
 ) -> HashMap<AstNodeType, Vec<GrammarRuleId>> {
@@ -404,8 +429,14 @@ fn build_lr0_states<T: HasTokenType, A>(
     lr0_states
 }
 
-// FIXME: Properly handle or document these
+/// Reserved token type representing end-of-file.
+/// User grammars must not use `TokenType(u32::MAX)` as this is reserved for internal use.
+/// This is validated during parser generation.
 const TOKEN_EOF: TokenType = TokenType(u32::MAX);
+
+/// Reserved token type used for lookahead propagation in LALR state construction.
+/// User grammars must not use `TokenType(u32::MAX - 1)` as this is reserved for internal use.
+/// This is validated during parser generation.
 const TOKEN_SPECIAL: TokenType = TokenType(u32::MAX - 1);
 
 struct Lr1ItemClosures<'a, T: HasTokenType, A> {
