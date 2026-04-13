@@ -1,3 +1,5 @@
+//! Contains logic for generating LALR(1) parse tables
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::grammar::{AstNodeType, Grammar, GrammarItem, GrammarRuleId, HasTokenType, TokenType};
@@ -7,25 +9,41 @@ use crate::lr::{
 };
 use crate::parser::{Action, Parser};
 
+/// Represents an ambiguity found during parser table generation (e.g., shift-reduce or reduce-reduce conflict)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ambiguity {
+    /// The state ID where the ambiguity occurs
     pub state: usize,
+    /// The token that causes the ambiguity
     pub token: InternalToken,
+    /// The kind of ambiguity (shift-reduce or reduce-reduce)
     pub kind: AmbiguityKind,
 }
 
+/// The type of ambiguity encountered
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AmbiguityKind {
+    /// A reduce-reduce conflict, where multiple rules could be reduced
     ReduceReduce {
+        /// The grammar rules that could be reduced
         rules: Vec<GrammarRuleId>,
+        /// The rule that was chosen by default
         chosen: GrammarRuleId,
     },
+    /// A shift-reduce conflict, where the parser could either shift a token or reduce a rule
     ShiftReduce {
+        /// The LR(0) items representing the shift possibilities
         shift_items: Vec<Lr0Item>,
+        /// The grammar rules that could be reduced
         reduce_rules: Vec<GrammarRuleId>,
     },
 }
 
+/// Generate an LALR(1) parser and report any ambiguities found during generation
+///
+/// This function constructs the necessary LR(0) and LALR(1) states,
+/// computes GOTO and ACTION tables, and identifies any shift-reduce or
+/// reduce-reduce conflicts in the grammar.
 #[must_use]
 pub fn generate_parser<T: HasTokenType, A>(
     grammar: Grammar<T, A>,
@@ -259,7 +277,6 @@ fn populate_action_table(
         }
     }
 }
-
 
 fn build_generators<T: HasTokenType, A>(
     grammar: &Grammar<T, A>,
@@ -510,7 +527,8 @@ fn build_propagations<T: HasTokenType, A>(
                 rule,
                 index,
                 lookahead,
-            } in lr1_item_closures.get(Lr1Item::new(item.rule, item.index, InternalToken::Special))
+            } in
+                lr1_item_closures.get(Lr1Item::new(item.rule, item.index, InternalToken::Special))
             {
                 let components = &grammar.get_rule(rule).components;
                 if index == components.len() {

@@ -1,3 +1,6 @@
+//! Defines the core grammar structures, including tokens, AST nodes,
+//! grammar rules, and the grammar itself
+
 pub mod builder;
 
 /// Each token type has a unique ID
@@ -11,7 +14,9 @@ pub struct AstNodeType(pub u32);
 /// A single entry in a grammar rule - either a token type or AST node type
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum GrammarItem {
+    /// Represents a terminal token type
     Token(TokenType),
+    /// Represents a non-terminal AST node type
     AstNode(AstNodeType),
 }
 
@@ -38,7 +43,9 @@ pub struct AstNodeId(pub usize);
 /// Index is either a token position or AST node position
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Index {
+    /// Refers to a token in the input stream
     Token(TokenId),
+    /// Refers to an AST node in the parsed output
     AstNode(AstNodeId),
 }
 
@@ -50,23 +57,23 @@ impl Index {
     /// Panics if the index is not a `Token` variant
     #[must_use]
     pub fn as_token_id(&self) -> TokenId {
-        match self {
-            Self::Token(id) => *id,
-            Self::AstNode(_) => panic!("Expected Token, found AstNode"),
-        }
+        let &Self::Token(id) = self else {
+            panic!("Expected `Token`, found `AstNode`")
+        };
+        id
     }
 
-    /// Unwrap as `AstNodeId`
+    /// Unwrap as [`AstNodeId`]
     ///
     /// # Panics
     ///
     /// Panics if the index is not an `AstNode` variant
     #[must_use]
     pub fn as_ast_node_id(&self) -> AstNodeId {
-        match self {
-            Self::AstNode(id) => *id,
-            Self::Token(_) => panic!("Expected AstNode, found Token"),
-        }
+        let &Self::AstNode(id) = self else {
+            panic!("Expected `AstNode`, found `Token`")
+        };
+        id
     }
 }
 
@@ -75,12 +82,13 @@ impl Index {
 pub enum ReductionResult<A> {
     /// Create a new AST node and append it to the `Vec`
     NewNode(A),
-    /// Reuse an existing AST node (for pass-through rules like `Sum -> Product`)
+    /// Reuse an existing AST node (for pass-through rules like `Sum => Product`)
     Forward(AstNodeId),
 }
 
 /// Trait that tokens must implement to provide their token type
 pub trait HasTokenType {
+    /// Returns the [`TokenType`] of the implementor
     fn token_type(&self) -> TokenType;
 }
 
@@ -90,8 +98,13 @@ pub type ReductionFn<T, A> = fn(&[Index], &[T], &[A]) -> ReductionResult<A>;
 /// A grammar rule with its reduction function
 #[derive(Debug, Clone)]
 pub struct GrammarRule<T, A> {
+    /// The AST node type that this rule reduces to
     pub result: AstNodeType,
+    /// The sequence of grammar items (tokens or AST nodes) that form this rule
     pub components: Vec<GrammarItem>,
+    /// The function that is called when this rule is reduced
+    ///
+    /// Responsible for constructing the new AST node or forwarding an existing one.
     pub reduction: ReductionFn<T, A>,
 }
 
@@ -102,7 +115,9 @@ pub struct GrammarRuleId(pub usize);
 /// A grammar defined as a set of grammar rules
 #[derive(Clone)]
 pub struct Grammar<T, A> {
+    /// The root AST node type of the grammar
     pub root_ast_node: AstNodeType,
+    /// The list of all grammar rules
     pub rules: Vec<GrammarRule<T, A>>,
 }
 

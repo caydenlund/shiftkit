@@ -1,3 +1,5 @@
+//! Provides the parser definition, actions, error types, and the parser generator
+
 use std::collections::HashMap;
 
 use crate::grammar::{
@@ -6,39 +8,54 @@ use crate::grammar::{
 use crate::lr::InternalToken;
 
 pub mod generator;
-
 pub use generator::{Ambiguity, AmbiguityKind};
 
+/// Represents a unique identifier for a parser state
 pub type StateId = usize;
 
+/// An action the parser can take
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Action {
+    /// Shift the current token onto the stack and go to the specified state
     Shift(StateId),
+    /// Reduce a sequence of grammar items on the stack using the specified grammar rule
     Reduce(GrammarRuleId),
+    /// Accept the input, indicating successful parsing
     Accept,
 }
 
+/// An error that occurred during parsing
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseError {
+    /// An unexpected token was encountered
     UnexpectedToken {
+        /// The ID of the parser state when the error occurred
         state: StateId,
+        /// The type of the unexpected token
         token_type: TokenType,
+        /// The position in the input token stream where the error occurred
         position: usize,
     },
+    /// The end of the input was reached unexpectedly
     UnexpectedEof {
+        /// The ID of the parser state when the error occurred
         state: StateId,
     },
 }
 
+/// An LALR(1) parser that can parse a stream of tokens into an Abstract Syntax Tree
 #[derive(Clone)]
 pub struct Parser<T: HasTokenType, A> {
+    /// The grammar used by this parser
     pub grammar: Grammar<T, A>,
+    /// The GOTO table, mapping (state, AST node type) to a new state
     pub goto_table: Vec<HashMap<AstNodeType, usize>>,
+    /// The ACTION table, mapping (state, internal token) to a parser action (`Shift`/`Reduce`/`Accept`)
     pub action_table: Vec<HashMap<InternalToken, Action>>,
 }
 
 impl<T: HasTokenType, A> Parser<T, A> {
-    /// Parses a sequence of tokens using the LALR parser.
+    /// Parse a sequence of tokens using the LALR parser
     ///
     /// # Errors
     ///
@@ -47,9 +64,9 @@ impl<T: HasTokenType, A> Parser<T, A> {
     ///
     /// # Panics
     ///
-    /// This function should not panic under normal operation. Internal assertions expect
-    /// the state and value stacks to be non-empty during parsing, which is guaranteed
-    /// by the parser's initialization and operation.
+    /// This function should not panic under normal operation.
+    /// Internal assertions expect the state and value stacks to be non-empty during parsing,
+    /// which is guaranteed by the parser's initialization and operation.
     pub fn parse(&self, tokens: &[T]) -> Result<(AstNodeId, Vec<A>), ParseError> {
         let mut state_stack: Vec<StateId> = vec![0];
         let mut value_stack: Vec<Index> = Vec::new();

@@ -1,3 +1,5 @@
+//! Defines utilities for simplifying grammar rule creation
+
 use crate::grammar::{AstNodeId, HasTokenType, Index, TokenId};
 
 /// Helper struct for building reduction functions with a simpler API
@@ -8,6 +10,7 @@ pub struct ReductionList<'a, T, A> {
 }
 
 impl<'a, T: HasTokenType, A> ReductionList<'a, T, A> {
+    /// Create a new `ReductionList` from the given indices, tokens, and nodes
     #[must_use]
     pub const fn new(indices: &'a [Index], tokens: &'a [T], nodes: &'a [A]) -> Self {
         Self {
@@ -58,7 +61,8 @@ macro_rules! rule {
             $crate::grammar::ReductionResult::Forward(indices[$index].as_ast_node_id())
         }
     };
-    // Shorthand: just returning node(i) means passthrough
+    // Shorthand: just returning `node(i)` means passthrough
+    // FIXME: what if `$list != $list2`?
     (|$list:ident| $list2:ident.node($index:expr)) => {
         |indices, _tokens, _nodes| {
             $crate::grammar::ReductionResult::Forward(indices[$index].as_ast_node_id())

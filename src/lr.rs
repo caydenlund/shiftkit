@@ -1,9 +1,14 @@
+//! Implements LR(0), LR(1), and LALR(1) items and item sets
+//!
+//! Includes closure/goto operations for parse table generation.
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 
 use crate::grammar::{AstNodeType, Grammar, GrammarItem, GrammarRuleId, HasTokenType, TokenType};
 
-/// Internal token representation used during parser generation.
+/// Internal token representation used during parser generation
+///
 /// This allows the parser generator to use special sentinel tokens (EOF, Special)
 /// without conflicts with user-defined token types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -33,12 +38,14 @@ pub struct Lr0Item {
 }
 
 impl Lr0Item {
+    /// Create a new `Lr0Item`
     #[must_use]
     pub const fn new(rule: GrammarRuleId, index: usize) -> Self {
         Self { rule, index }
     }
 }
 
+/// A set of LR(0) items, representing the kernel of an LR(0) state
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Lr0Kernel(pub BTreeSet<Lr0Item>);
 
@@ -74,10 +81,15 @@ impl IntoIterator for Lr0Kernel {
     }
 }
 
+/// A set of LR(0) items, representing the full closure of an LR(0) state
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Lr0Closure(pub BTreeSet<Lr0Item>);
 
 impl Lr0Closure {
+    /// Compute the GOTO function for the current LR(0) closure and a given grammar item
+    ///
+    /// This determines the next LR(0) kernel state reachable from the current closure
+    /// by processing `next_entry`.
     #[must_use]
     pub fn goto<T: HasTokenType, A>(
         &self,
@@ -155,6 +167,11 @@ impl Lr1Item {
         }
     }
 
+    /// Compute the LR(1) closure for this item
+    ///
+    /// The closure includes all items reachable by applying the closure operation
+    /// (adding new items based on non-terminals immediately following the dot)
+    /// and propagating lookaheads.
     #[must_use]
     pub fn closure<T: HasTokenType, A>(
         &self,
@@ -200,6 +217,7 @@ impl Lr1Item {
     }
 }
 
+/// A set of LR(1) items, representing the kernel of an LR(1) state
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Lr1Kernel(pub BTreeSet<Lr1Item>);
 
@@ -235,6 +253,7 @@ impl IntoIterator for Lr1Kernel {
     }
 }
 
+/// A set of LR(1) items, representing the full closure of an LR(1) state
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Lr1Closure(pub BTreeSet<Lr1Item>);
 
@@ -285,7 +304,11 @@ pub struct LalrItem {
 impl LalrItem {
     /// Create a new LALR(1) item with multiple lookaheads
     #[must_use]
-    pub const fn new(rule: GrammarRuleId, index: usize, lookaheads: BTreeSet<InternalToken>) -> Self {
+    pub const fn new(
+        rule: GrammarRuleId,
+        index: usize,
+        lookaheads: BTreeSet<InternalToken>,
+    ) -> Self {
         Self {
             rule,
             index,
@@ -294,6 +317,7 @@ impl LalrItem {
     }
 }
 
+/// A set of LALR(1) items, representing the kernel of an LALR(1) state
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LalrKernel(pub BTreeSet<LalrItem>);
 
@@ -329,6 +353,7 @@ impl IntoIterator for LalrKernel {
     }
 }
 
+/// A set of LALR(1) items, representing the full closure of an LALR(1) state
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LalrClosure(pub BTreeSet<LalrItem>);
 
