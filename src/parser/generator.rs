@@ -29,8 +29,6 @@ pub enum AmbiguityKind {
 pub fn generate_parser<T: HasTokenType, A>(
     grammar: Grammar<T, A>,
 ) -> (Parser<T, A>, Vec<Ambiguity>) {
-    let mut ambiguities = Vec::new();
-
     let generators = build_generators(&grammar);
     let first_sets = build_first_sets(&grammar, &generators);
 
@@ -45,136 +43,13 @@ pub fn generate_parser<T: HasTokenType, A>(
         &lr0_item_closures,
     );
 
-    let lalr_closure = |kernel: &LalrKernel| -> Lr1Closure {
-        let mut closure = Lr1Closure::default();
-
-        for LalrItem {
-            rule,
-            index,
-            lookaheads,
-        } in kernel
-        {
-            for lookahead in lookaheads {
-                closure.extend(Lr1Item::new(*rule, *index, *lookahead).closure(
-                    &grammar,
-                    &generators,
-                    &first_sets,
-                ));
-            }
-        }
-
-        closure
-    };
-
-    let lr1_state_num = |kernel: &Lr1Kernel| {
-        let Some(state_num) = lr0_states
-            .get(&Lr0Kernel(
-                kernel
-                    .iter()
-                    .map(
-                        |&Lr1Item {
-                             rule,
-                             index,
-                             lookahead: _,
-                         }| Lr0Item::new(rule, index),
-                    )
-                    .collect(),
-            ))
-            .copied()
-        else {
-            unreachable!("ERROR: Can't find state number for nonexistent state: {kernel:?}");
-        };
-        state_num
-    };
-
-    let mut goto_table: Vec<HashMap<AstNodeType, usize>> =
-        vec![HashMap::default(); lalr_states.len()];
-    let mut action_table: Vec<HashMap<TokenType, Action>> =
-        vec![HashMap::default(); lalr_states.len()];
-
-    for (state_num, lalr_kernel) in lalr_states.iter().enumerate() {
-        let mut shifts: HashMap<TokenType, Lr1Kernel> = HashMap::new();
-        let mut reductions: HashMap<TokenType, Vec<GrammarRuleId>> = HashMap::new();
-        let mut goto: HashMap<AstNodeType, Lr1Kernel> = HashMap::new();
-
-        let lr1_closure = lalr_closure(lalr_kernel);
-        for Lr1Item {
-            rule,
-            index,
-            lookahead,
-        } in lr1_closure
-        {
-            let components = &grammar.get_rule(rule).components;
-            match components.get(index) {
-                Some(GrammarItem::Token(token_type)) => {
-                    shifts.entry(*token_type).or_default().insert(Lr1Item::new(
-                        rule,
-                        index + 1,
-                        lookahead,
-                    ));
-                }
-                Some(GrammarItem::AstNode(node_type)) => {
-                    goto.entry(*node_type).or_default().insert(Lr1Item::new(
-                        rule,
-                        index + 1,
-                        lookahead,
-                    ));
-                }
-                None => {
-                    reductions.entry(lookahead).or_default().push(rule);
-                }
-            }
-        }
-
-        for (node_type, lr1_items) in goto {
-            goto_table[state_num].insert(node_type, lr1_state_num(&lr1_items));
-        }
-
-        for (&token_type, lr1_items) in &shifts {
-            action_table[state_num].insert(token_type, Action::Shift(lr1_state_num(lr1_items)));
-        }
-
-        for (token_type, rules) in reductions {
-            if rules.len() > 1 {
-                ambiguities.push(Ambiguity {
-                    state: state_num,
-                    token: token_type,
-                    kind: AmbiguityKind::ReduceReduce {
-                        rules: rules.clone(),
-                        chosen: rules[0],
-                    },
-                });
-            }
-
-            if let Some(lr1_items) = shifts.get(&token_type) {
-                let shift_items = lr1_items
-                    .iter()
-                    .map(
-                        |&Lr1Item {
-                             rule,
-                             index,
-                             lookahead: _,
-                         }| Lr0Item::new(rule, index),
-                    )
-                    .collect::<Vec<_>>();
-
-                ambiguities.push(Ambiguity {
-                    state: state_num,
-                    token: token_type,
-                    kind: AmbiguityKind::ShiftReduce {
-                        shift_items,
-                        reduce_rules: rules.clone(),
-                    },
-                });
-            }
-
-            if rules[0] == GrammarRuleId(0) {
-                action_table[state_num].insert(token_type, Action::Accept);
-            } else {
-                action_table[state_num].insert(token_type, Action::Reduce(rules[0]));
-            }
-        }
-    }
+    let (goto_table, action_table, ambiguities) = build_parse_tables(
+        &lalr_states,
+        &grammar,
+        &generators,
+        &first_sets,
+        &lr0_states,
+    );
 
     (
         Parser {
@@ -184,6 +59,193 @@ pub fn generate_parser<T: HasTokenType, A>(
         },
         ambiguities,
     )
+}
+
+fn build_parse_tables<T: HasTokenType, A>(
+    lalr_states: &[LalrKernel],
+    grammar: &Grammar<T, A>,
+    generators: &HashMap<AstNodeType, Vec<GrammarRuleId>>,
+    first_sets: &HashMap<AstNodeType, HashSet<TokenType>>,
+    lr0_states: &BTreeMap<Lr0Kernel, usize>,
+) -> ParseTables {
+    let mut goto_table: Vec<HashMap<AstNodeType, usize>> =
+        vec![HashMap::default(); lalr_states.len()];
+    let mut action_table: Vec<HashMap<TokenType, Action>> =
+        vec![HashMap::default(); lalr_states.len()];
+    let mut ambiguities = Vec::new();
+
+    for (state_num, lalr_kernel) in lalr_states.iter().enumerate() {
+        let (shifts, reductions, goto) =
+            compute_state_actions(lalr_kernel, grammar, generators, first_sets);
+
+        populate_goto_table(&goto, &mut goto_table, state_num, lr0_states);
+        populate_action_table(
+            &shifts,
+            &reductions,
+            &mut action_table,
+            &mut ambiguities,
+            state_num,
+            lr0_states,
+        );
+    }
+
+    (goto_table, action_table, ambiguities)
+}
+
+fn compute_state_actions<T: HasTokenType, A>(
+    lalr_kernel: &LalrKernel,
+    grammar: &Grammar<T, A>,
+    generators: &HashMap<AstNodeType, Vec<GrammarRuleId>>,
+    first_sets: &HashMap<AstNodeType, HashSet<TokenType>>,
+) -> StateActions {
+    let mut shifts: HashMap<TokenType, Lr1Kernel> = HashMap::new();
+    let mut reductions: HashMap<TokenType, Vec<GrammarRuleId>> = HashMap::new();
+    let mut goto: HashMap<AstNodeType, Lr1Kernel> = HashMap::new();
+
+    let lr1_closure = compute_lalr_closure(lalr_kernel, grammar, generators, first_sets);
+
+    for Lr1Item {
+        rule,
+        index,
+        lookahead,
+    } in lr1_closure
+    {
+        let components = &grammar.get_rule(rule).components;
+        match components.get(index) {
+            Some(GrammarItem::Token(token_type)) => {
+                shifts.entry(*token_type).or_default().insert(Lr1Item::new(
+                    rule,
+                    index + 1,
+                    lookahead,
+                ));
+            }
+            Some(GrammarItem::AstNode(node_type)) => {
+                goto.entry(*node_type).or_default().insert(Lr1Item::new(
+                    rule,
+                    index + 1,
+                    lookahead,
+                ));
+            }
+            None => {
+                reductions.entry(lookahead).or_default().push(rule);
+            }
+        }
+    }
+
+    (shifts, reductions, goto)
+}
+
+fn compute_lalr_closure<T: HasTokenType, A>(
+    kernel: &LalrKernel,
+    grammar: &Grammar<T, A>,
+    generators: &HashMap<AstNodeType, Vec<GrammarRuleId>>,
+    first_sets: &HashMap<AstNodeType, HashSet<TokenType>>,
+) -> Lr1Closure {
+    let mut closure = Lr1Closure::default();
+
+    for LalrItem {
+        rule,
+        index,
+        lookaheads,
+    } in kernel
+    {
+        for lookahead in lookaheads {
+            closure.extend(
+                Lr1Item::new(*rule, *index, *lookahead).closure(grammar, generators, first_sets),
+            );
+        }
+    }
+
+    closure
+}
+
+fn lr1_to_state_num(kernel: &Lr1Kernel, lr0_states: &BTreeMap<Lr0Kernel, usize>) -> usize {
+    let Some(state_num) = lr0_states
+        .get(&Lr0Kernel(
+            kernel
+                .iter()
+                .map(
+                    |&Lr1Item {
+                         rule,
+                         index,
+                         lookahead: _,
+                     }| Lr0Item::new(rule, index),
+                )
+                .collect(),
+        ))
+        .copied()
+    else {
+        unreachable!("ERROR: Can't find state number for nonexistent state: {kernel:?}");
+    };
+    state_num
+}
+
+fn populate_goto_table(
+    goto: &HashMap<AstNodeType, Lr1Kernel>,
+    goto_table: &mut [HashMap<AstNodeType, usize>],
+    state_num: usize,
+    lr0_states: &BTreeMap<Lr0Kernel, usize>,
+) {
+    for (node_type, lr1_items) in goto {
+        goto_table[state_num].insert(*node_type, lr1_to_state_num(lr1_items, lr0_states));
+    }
+}
+
+fn populate_action_table(
+    shifts: &HashMap<TokenType, Lr1Kernel>,
+    reductions: &HashMap<TokenType, Vec<GrammarRuleId>>,
+    action_table: &mut [HashMap<TokenType, Action>],
+    ambiguities: &mut Vec<Ambiguity>,
+    state_num: usize,
+    lr0_states: &BTreeMap<Lr0Kernel, usize>,
+) {
+    for (&token_type, lr1_items) in shifts {
+        action_table[state_num].insert(
+            token_type,
+            Action::Shift(lr1_to_state_num(lr1_items, lr0_states)),
+        );
+    }
+
+    for (token_type, rules) in reductions {
+        if rules.len() > 1 {
+            ambiguities.push(Ambiguity {
+                state: state_num,
+                token: *token_type,
+                kind: AmbiguityKind::ReduceReduce {
+                    rules: rules.clone(),
+                    chosen: rules[0],
+                },
+            });
+        }
+
+        if let Some(lr1_items) = shifts.get(token_type) {
+            let shift_items = lr1_items
+                .iter()
+                .map(
+                    |&Lr1Item {
+                         rule,
+                         index,
+                         lookahead: _,
+                     }| Lr0Item::new(rule, index),
+                )
+                .collect::<Vec<_>>();
+
+            ambiguities.push(Ambiguity {
+                state: state_num,
+                token: *token_type,
+                kind: AmbiguityKind::ShiftReduce {
+                    shift_items,
+                    reduce_rules: rules.clone(),
+                },
+            });
+        }
+
+        if rules[0] == GrammarRuleId(0) {
+            action_table[state_num].insert(*token_type, Action::Accept);
+        } else {
+            action_table[state_num].insert(*token_type, Action::Reduce(rules[0]));
+        }
+    }
 }
 
 fn build_generators<T: HasTokenType, A>(
@@ -342,6 +404,44 @@ fn build_lr0_states<T: HasTokenType, A>(
     lr0_states
 }
 
+// FIXME: Properly handle or document these
+const TOKEN_EOF: TokenType = TokenType(u32::MAX);
+const TOKEN_SPECIAL: TokenType = TokenType(u32::MAX - 1);
+
+struct Lr1ItemClosures<'a, T: HasTokenType, A> {
+    map: BTreeMap<Lr1Item, Lr1Closure>,
+    grammar: &'a Grammar<T, A>,
+    generators: &'a HashMap<AstNodeType, Vec<GrammarRuleId>>,
+    first_sets: &'a HashMap<AstNodeType, HashSet<TokenType>>,
+}
+
+impl<T: HasTokenType, A> Lr1ItemClosures<'_, T, A> {
+    fn get(&mut self, lr1_item: Lr1Item) -> &Lr1Closure {
+        self.map
+            .entry(lr1_item)
+            .or_insert_with_key(|item| item.closure(self.grammar, self.generators, self.first_sets))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Propagation {
+    from_state: Lr0Kernel,
+    from_item: Lr0Item,
+    to_state: Lr0Kernel,
+    to_item: Lr0Item,
+}
+
+type LookaheadMap = BTreeMap<Lr0Kernel, BTreeMap<Lr0Item, BTreeSet<TokenType>>>;
+type GotoTable = Vec<HashMap<AstNodeType, usize>>;
+type ActionTable = Vec<HashMap<TokenType, Action>>;
+type ParseTables = (GotoTable, ActionTable, Vec<Ambiguity>);
+
+type StateActions = (
+    HashMap<TokenType, Lr1Kernel>,
+    HashMap<TokenType, Vec<GrammarRuleId>>,
+    HashMap<AstNodeType, Lr1Kernel>,
+);
+
 fn build_lalr_states<T: HasTokenType, A>(
     lr0_states: &BTreeMap<Lr0Kernel, usize>,
     grammar: &Grammar<T, A>,
@@ -349,33 +449,6 @@ fn build_lalr_states<T: HasTokenType, A>(
     first_sets: &HashMap<AstNodeType, HashSet<TokenType>>,
     lr0_item_closures: &BTreeMap<Lr0Item, Lr0Closure>,
 ) -> Vec<LalrKernel> {
-    pub struct Lr1ItemClosures<'a, T: HasTokenType, A> {
-        map: BTreeMap<Lr1Item, Lr1Closure>,
-        grammar: &'a Grammar<T, A>,
-        generators: &'a HashMap<AstNodeType, Vec<GrammarRuleId>>,
-        first_sets: &'a HashMap<AstNodeType, HashSet<TokenType>>,
-    }
-
-    impl<T: HasTokenType, A> Lr1ItemClosures<'_, T, A> {
-        fn get(&mut self, lr1_item: Lr1Item) -> &Lr1Closure {
-            self.map.entry(lr1_item).or_insert_with_key(|item| {
-                item.closure(self.grammar, self.generators, self.first_sets)
-            })
-        }
-    }
-
-    // FIXME: Properly handle or document these
-    const TOKEN_EOF: TokenType = TokenType(u32::MAX);
-    const TOKEN_SPECIAL: TokenType = TokenType(u32::MAX - 1);
-
-    #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-    struct Propagation {
-        from_state: Lr0Kernel,
-        from_item: Lr0Item,
-        to_state: Lr0Kernel,
-        to_item: Lr0Item,
-    }
-
     let mut lr1_item_closures = Lr1ItemClosures {
         map: BTreeMap::new(),
         grammar,
@@ -383,8 +456,20 @@ fn build_lalr_states<T: HasTokenType, A>(
         first_sets,
     };
 
-    let mut lookaheads = BTreeMap::new();
+    let mut lookaheads = initialize_goal_lookaheads(grammar);
+    let propagations = build_propagations(
+        lr0_states,
+        grammar,
+        &mut lr1_item_closures,
+        lr0_item_closures,
+        &mut lookaheads,
+    );
+    propagate_lookaheads(&propagations, &mut lookaheads);
+    convert_to_lalr_kernels(lr0_states, &lookaheads)
+}
 
+fn initialize_goal_lookaheads<T: HasTokenType, A>(grammar: &Grammar<T, A>) -> LookaheadMap {
+    let mut lookaheads = BTreeMap::new();
     for index in 0..=grammar.rules[0].components.len() {
         let goal_item = Lr0Item::new(GrammarRuleId(0), index);
         lookaheads.insert(
@@ -392,7 +477,16 @@ fn build_lalr_states<T: HasTokenType, A>(
             BTreeMap::from([(goal_item, BTreeSet::from([TOKEN_EOF]))]),
         );
     }
+    lookaheads
+}
 
+fn build_propagations<T: HasTokenType, A>(
+    lr0_states: &BTreeMap<Lr0Kernel, usize>,
+    grammar: &Grammar<T, A>,
+    lr1_item_closures: &mut Lr1ItemClosures<'_, T, A>,
+    lr0_item_closures: &BTreeMap<Lr0Item, Lr0Closure>,
+    lookaheads: &mut LookaheadMap,
+) -> BTreeSet<Propagation> {
     let mut propagations = BTreeSet::new();
 
     for kernel in lr0_states.keys() {
@@ -436,6 +530,10 @@ fn build_lalr_states<T: HasTokenType, A>(
         }
     }
 
+    propagations
+}
+
+fn propagate_lookaheads(propagations: &BTreeSet<Propagation>, lookaheads: &mut LookaheadMap) {
     // this is basically like `changed = true; while (changed) { changed = false; /* ... */ }`
     'outer: loop {
         for Propagation {
@@ -443,7 +541,7 @@ fn build_lalr_states<T: HasTokenType, A>(
             from_item,
             to_state,
             to_item,
-        } in &propagations
+        } in propagations
         {
             let from_lookaheads = lookaheads
                 .get(from_state)
@@ -464,10 +562,15 @@ fn build_lalr_states<T: HasTokenType, A>(
         }
         break;
     }
+}
 
+fn convert_to_lalr_kernels(
+    lr0_states: &BTreeMap<Lr0Kernel, usize>,
+    lookaheads: &LookaheadMap,
+) -> Vec<LalrKernel> {
     let mut states = vec![LalrKernel::default(); lr0_states.len()];
     for (kernel, &state) in lr0_states {
-        let lookaheads = lookaheads.get(kernel).cloned().unwrap_or_default();
+        let kernel_lookaheads = lookaheads.get(kernel).cloned().unwrap_or_default();
         states[state] = LalrKernel(
             kernel
                 .into_iter()
@@ -475,12 +578,11 @@ fn build_lalr_states<T: HasTokenType, A>(
                     LalrItem::new(
                         item.rule,
                         item.index,
-                        lookaheads.get(item).cloned().unwrap_or_default(),
+                        kernel_lookaheads.get(item).cloned().unwrap_or_default(),
                     )
                 })
                 .collect(),
         );
     }
-
     states
 }

@@ -39,6 +39,18 @@ pub struct Parser<T: HasTokenType, A> {
 const TOKEN_EOF: TokenType = TokenType(u32::MAX);
 
 impl<T: HasTokenType, A> Parser<T, A> {
+    /// Parses a sequence of tokens using the LALR parser.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ParseError::UnexpectedToken` if an unexpected token is encountered.
+    /// Returns `ParseError::UnexpectedEof` if the end of input is reached unexpectedly.
+    ///
+    /// # Panics
+    ///
+    /// This function should not panic under normal operation. Internal assertions expect
+    /// the state and value stacks to be non-empty during parsing, which is guaranteed
+    /// by the parser's initialization and operation.
     pub fn parse(&self, tokens: &[T]) -> Result<(AstNodeId, Vec<A>), ParseError> {
         let mut state_stack: Vec<StateId> = vec![0];
         let mut value_stack: Vec<Index> = Vec::new();

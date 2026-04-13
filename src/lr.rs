@@ -167,7 +167,7 @@ impl Lr1Item {
                 };
                 for &rule in generators {
                     for &lookahead in &lookaheads {
-                        let new_item = Lr1Item::new(rule, 0, lookahead);
+                        let new_item = Self::new(rule, 0, lookahead);
                         if closure.insert(new_item.clone()) {
                             queue.push(new_item);
                         }
