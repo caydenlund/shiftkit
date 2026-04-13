@@ -291,12 +291,14 @@ fn display_token_type(token_type: TokenType) -> String {
         TOKEN_PUNCTUATION_SLASH => "PUNCTUATION_SLASH".into(),
         TOKEN_PUNCTUATION_LPAREN => "PUNCTUATION_LPAREN".into(),
         TOKEN_PUNCTUATION_RPAREN => "PUNCTUATION_RPAREN".into(),
+        TOKEN_PUNCTUATION_SEMICOLON => "PUNCTUATION_SEMICOLON".into(),
         TokenType(t) => format!("TOKEN({t})"),
     }
 }
 
 fn display_node_type(node_type: AstNodeType) -> String {
     match node_type {
+        NODE_STATEMENTS => String::from("statements"),
         NODE_STATEMENT => String::from("statement"),
         NODE_EXPR => String::from("expr"),
         NODE_EXPR_ATOM => String::from("expr_atom"),
