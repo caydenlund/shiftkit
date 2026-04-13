@@ -2,14 +2,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::grammar::{AstNodeType, Grammar, GrammarItem, GrammarRuleId, HasTokenType, TokenType};
 use crate::lr::{
-    LalrItem, LalrKernel, Lr0Closure, Lr0Item, Lr0Kernel, Lr1Closure, Lr1Item, Lr1Kernel,
+    InternalToken, LalrItem, LalrKernel, Lr0Closure, Lr0Item, Lr0Kernel, Lr1Closure, Lr1Item,
+    Lr1Kernel,
 };
 use crate::parser::{Action, Parser};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ambiguity {
     pub state: usize,
-    pub token: TokenType,
+    pub token: InternalToken,
     pub kind: AmbiguityKind,
 }
 
@@ -29,8 +30,6 @@ pub enum AmbiguityKind {
 pub fn generate_parser<T: HasTokenType, A>(
     grammar: Grammar<T, A>,
 ) -> (Parser<T, A>, Vec<Ambiguity>) {
-    validate_token_types(&grammar);
-
     let generators = build_generators(&grammar);
     let first_sets = build_first_sets(&grammar, &generators);
 
@@ -72,7 +71,7 @@ fn build_parse_tables<T: HasTokenType, A>(
 ) -> ParseTables {
     let mut goto_table: Vec<HashMap<AstNodeType, usize>> =
         vec![HashMap::default(); lalr_states.len()];
-    let mut action_table: Vec<HashMap<TokenType, Action>> =
+    let mut action_table: Vec<HashMap<InternalToken, Action>> =
         vec![HashMap::default(); lalr_states.len()];
     let mut ambiguities = Vec::new();
 
@@ -100,8 +99,8 @@ fn compute_state_actions<T: HasTokenType, A>(
     generators: &HashMap<AstNodeType, Vec<GrammarRuleId>>,
     first_sets: &HashMap<AstNodeType, HashSet<TokenType>>,
 ) -> StateActions {
-    let mut shifts: HashMap<TokenType, Lr1Kernel> = HashMap::new();
-    let mut reductions: HashMap<TokenType, Vec<GrammarRuleId>> = HashMap::new();
+    let mut shifts: HashMap<InternalToken, Lr1Kernel> = HashMap::new();
+    let mut reductions: HashMap<InternalToken, Vec<GrammarRuleId>> = HashMap::new();
     let mut goto: HashMap<AstNodeType, Lr1Kernel> = HashMap::new();
 
     let lr1_closure = compute_lalr_closure(lalr_kernel, grammar, generators, first_sets);
@@ -115,11 +114,10 @@ fn compute_state_actions<T: HasTokenType, A>(
         let components = &grammar.get_rule(rule).components;
         match components.get(index) {
             Some(GrammarItem::Token(token_type)) => {
-                shifts.entry(*token_type).or_default().insert(Lr1Item::new(
-                    rule,
-                    index + 1,
-                    lookahead,
-                ));
+                shifts
+                    .entry(InternalToken::User(*token_type))
+                    .or_default()
+                    .insert(Lr1Item::new(rule, index + 1, lookahead));
             }
             Some(GrammarItem::AstNode(node_type)) => {
                 goto.entry(*node_type).or_default().insert(Lr1Item::new(
@@ -194,25 +192,35 @@ fn populate_goto_table(
 }
 
 fn populate_action_table(
-    shifts: &HashMap<TokenType, Lr1Kernel>,
-    reductions: &HashMap<TokenType, Vec<GrammarRuleId>>,
-    action_table: &mut [HashMap<TokenType, Action>],
+    shifts: &HashMap<InternalToken, Lr1Kernel>,
+    reductions: &HashMap<InternalToken, Vec<GrammarRuleId>>,
+    action_table: &mut [HashMap<InternalToken, Action>],
     ambiguities: &mut Vec<Ambiguity>,
     state_num: usize,
     lr0_states: &BTreeMap<Lr0Kernel, usize>,
 ) {
-    for (&token_type, lr1_items) in shifts {
-        action_table[state_num].insert(
-            token_type,
-            Action::Shift(lr1_to_state_num(lr1_items, lr0_states)),
-        );
+    // Add shift actions for user tokens
+    for (&internal_token, lr1_items) in shifts {
+        if matches!(internal_token, InternalToken::User(_)) {
+            action_table[state_num].insert(
+                internal_token,
+                Action::Shift(lr1_to_state_num(lr1_items, lr0_states)),
+            );
+        }
     }
 
-    for (token_type, rules) in reductions {
+    // Add reduce actions for both user tokens and EOF
+    for (internal_token, rules) in reductions {
+        // Skip special tokens - they're only for LALR construction
+        if *internal_token == InternalToken::Special {
+            continue;
+        }
+
+        // Check for reduce-reduce conflicts
         if rules.len() > 1 {
             ambiguities.push(Ambiguity {
                 state: state_num,
-                token: *token_type,
+                token: *internal_token,
                 kind: AmbiguityKind::ReduceReduce {
                     rules: rules.clone(),
                     chosen: rules[0],
@@ -220,7 +228,8 @@ fn populate_action_table(
             });
         }
 
-        if let Some(lr1_items) = shifts.get(token_type) {
+        // Check for shift-reduce conflicts
+        if let Some(lr1_items) = shifts.get(internal_token) {
             let shift_items = lr1_items
                 .iter()
                 .map(
@@ -234,7 +243,7 @@ fn populate_action_table(
 
             ambiguities.push(Ambiguity {
                 state: state_num,
-                token: *token_type,
+                token: *internal_token,
                 kind: AmbiguityKind::ShiftReduce {
                     shift_items,
                     reduce_rules: rules.clone(),
@@ -242,36 +251,15 @@ fn populate_action_table(
             });
         }
 
+        // Insert the reduction action (or Accept for the goal rule)
         if rules[0] == GrammarRuleId(0) {
-            action_table[state_num].insert(*token_type, Action::Accept);
+            action_table[state_num].insert(*internal_token, Action::Accept);
         } else {
-            action_table[state_num].insert(*token_type, Action::Reduce(rules[0]));
+            action_table[state_num].insert(*internal_token, Action::Reduce(rules[0]));
         }
     }
 }
 
-fn validate_token_types<T: HasTokenType, A>(grammar: &Grammar<T, A>) {
-    for rule in &grammar.rules {
-        for component in &rule.components {
-            if let GrammarItem::Token(token_type) = component {
-                assert!(
-                    *token_type != TOKEN_EOF,
-                    "Grammar uses reserved token type TokenType({}). \
-                    This value is reserved for internal EOF representation. \
-                    Please use a different token type value.",
-                    u32::MAX
-                );
-                assert!(
-                    *token_type != TOKEN_SPECIAL,
-                    "Grammar uses reserved token type TokenType({}). \
-                    This value is reserved for internal lookahead propagation. \
-                    Please use a different token type value.",
-                    u32::MAX - 1
-                );
-            }
-        }
-    }
-}
 
 fn build_generators<T: HasTokenType, A>(
     grammar: &Grammar<T, A>,
@@ -429,16 +417,6 @@ fn build_lr0_states<T: HasTokenType, A>(
     lr0_states
 }
 
-/// Reserved token type representing end-of-file.
-/// User grammars must not use `TokenType(u32::MAX)` as this is reserved for internal use.
-/// This is validated during parser generation.
-const TOKEN_EOF: TokenType = TokenType(u32::MAX);
-
-/// Reserved token type used for lookahead propagation in LALR state construction.
-/// User grammars must not use `TokenType(u32::MAX - 1)` as this is reserved for internal use.
-/// This is validated during parser generation.
-const TOKEN_SPECIAL: TokenType = TokenType(u32::MAX - 1);
-
 struct Lr1ItemClosures<'a, T: HasTokenType, A> {
     map: BTreeMap<Lr1Item, Lr1Closure>,
     grammar: &'a Grammar<T, A>,
@@ -462,14 +440,14 @@ struct Propagation {
     to_item: Lr0Item,
 }
 
-type LookaheadMap = BTreeMap<Lr0Kernel, BTreeMap<Lr0Item, BTreeSet<TokenType>>>;
+type LookaheadMap = BTreeMap<Lr0Kernel, BTreeMap<Lr0Item, BTreeSet<InternalToken>>>;
 type GotoTable = Vec<HashMap<AstNodeType, usize>>;
-type ActionTable = Vec<HashMap<TokenType, Action>>;
+type ActionTable = Vec<HashMap<InternalToken, Action>>;
 type ParseTables = (GotoTable, ActionTable, Vec<Ambiguity>);
 
 type StateActions = (
-    HashMap<TokenType, Lr1Kernel>,
-    HashMap<TokenType, Vec<GrammarRuleId>>,
+    HashMap<InternalToken, Lr1Kernel>,
+    HashMap<InternalToken, Vec<GrammarRuleId>>,
     HashMap<AstNodeType, Lr1Kernel>,
 );
 
@@ -505,7 +483,7 @@ fn initialize_goal_lookaheads<T: HasTokenType, A>(grammar: &Grammar<T, A>) -> Lo
         let goal_item = Lr0Item::new(GrammarRuleId(0), index);
         lookaheads.insert(
             Lr0Kernel(BTreeSet::from([goal_item.clone()])),
-            BTreeMap::from([(goal_item, BTreeSet::from([TOKEN_EOF]))]),
+            BTreeMap::from([(goal_item, BTreeSet::from([InternalToken::Eof]))]),
         );
     }
     lookaheads
@@ -532,7 +510,7 @@ fn build_propagations<T: HasTokenType, A>(
                 rule,
                 index,
                 lookahead,
-            } in lr1_item_closures.get(Lr1Item::new(item.rule, item.index, TOKEN_SPECIAL))
+            } in lr1_item_closures.get(Lr1Item::new(item.rule, item.index, InternalToken::Special))
             {
                 let components = &grammar.get_rule(rule).components;
                 if index == components.len() {
@@ -542,7 +520,7 @@ fn build_propagations<T: HasTokenType, A>(
                 let next_kernel = lr0_state.goto(grammar, &components[index]);
                 let next_item = Lr0Item::new(rule, index + 1);
 
-                if lookahead == TOKEN_SPECIAL {
+                if lookahead == InternalToken::Special {
                     propagations.insert(Propagation {
                         from_state: kernel.clone(),
                         from_item: item.clone(),

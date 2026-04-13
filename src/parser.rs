@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::grammar::{
     AstNodeId, AstNodeType, Grammar, GrammarRuleId, HasTokenType, Index, ReductionResult, TokenType,
 };
+use crate::lr::InternalToken;
 
 pub mod generator;
 
@@ -33,10 +34,8 @@ pub enum ParseError {
 pub struct Parser<T: HasTokenType, A> {
     pub grammar: Grammar<T, A>,
     pub goto_table: Vec<HashMap<AstNodeType, usize>>,
-    pub action_table: Vec<HashMap<TokenType, Action>>,
+    pub action_table: Vec<HashMap<InternalToken, Action>>,
 }
-
-const TOKEN_EOF: TokenType = TokenType(u32::MAX);
 
 impl<T: HasTokenType, A> Parser<T, A> {
     /// Parses a sequence of tokens using the LALR parser.
@@ -59,25 +58,27 @@ impl<T: HasTokenType, A> Parser<T, A> {
 
         loop {
             let current_state = *state_stack.last().expect("State stack should not be empty");
-            let lookahead_token_type = if position < tokens.len() {
-                tokens[position].token_type()
+            let lookahead = if position < tokens.len() {
+                InternalToken::User(tokens[position].token_type())
             } else {
-                TOKEN_EOF
+                InternalToken::Eof
             };
 
             let action = self.action_table[current_state]
-                .get(&lookahead_token_type)
+                .get(&lookahead)
                 .ok_or_else(|| {
-                    if lookahead_token_type == TOKEN_EOF {
+                    if lookahead == InternalToken::Eof {
                         ParseError::UnexpectedEof {
                             state: current_state,
                         }
-                    } else {
+                    } else if let InternalToken::User(token_type) = lookahead {
                         ParseError::UnexpectedToken {
                             state: current_state,
-                            token_type: lookahead_token_type,
+                            token_type,
                             position,
                         }
+                    } else {
+                        unreachable!("Special token should never appear during parsing")
                     }
                 })?;
 

@@ -10,7 +10,7 @@
 //!
 //! Run with: `cargo run --example calculator`
 
-use shiftkit::{extract, grammar::*, parser::generator::generate_parser, rule};
+use shiftkit::{extract, grammar::*, lr::InternalToken, parser::generator::generate_parser, rule};
 use std::io::{self, Write};
 use std::iter::Peekable;
 use std::str::Chars;
@@ -296,6 +296,14 @@ fn display_token_type(token_type: TokenType) -> String {
     }
 }
 
+fn display_internal_token(token: InternalToken) -> String {
+    match token {
+        InternalToken::User(token_type) => display_token_type(token_type),
+        InternalToken::Eof => "EOF".into(),
+        InternalToken::Special => "SPECIAL".into(),
+    }
+}
+
 fn display_node_type(node_type: AstNodeType) -> String {
     match node_type {
         NODE_STATEMENTS => String::from("statements"),
@@ -566,7 +574,7 @@ fn main() {
                 eprintln!(
                     "Warning: REDUCE/REDUCE conflict in state {} for token {}",
                     ambiguity.state,
-                    display_token_type(ambiguity.token)
+                    display_internal_token(ambiguity.token)
                 );
                 for &rule_id in rules {
                     let rule = parser.grammar.get_rule(rule_id);
@@ -581,7 +589,7 @@ fn main() {
                 eprintln!(
                     "Warning: SHIFT/REDUCE conflict in state {} for token {}",
                     ambiguity.state,
-                    display_token_type(ambiguity.token)
+                    display_internal_token(ambiguity.token)
                 );
                 for item in shift_items {
                     let rule = parser.grammar.get_rule(item.rule);

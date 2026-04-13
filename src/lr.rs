@@ -3,6 +3,25 @@ use std::ops::{Deref, DerefMut};
 
 use crate::grammar::{AstNodeType, Grammar, GrammarItem, GrammarRuleId, HasTokenType, TokenType};
 
+/// Internal token representation used during parser generation.
+/// This allows the parser generator to use special sentinel tokens (EOF, Special)
+/// without conflicts with user-defined token types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum InternalToken {
+    /// A user-defined token type from the grammar
+    User(TokenType),
+    /// End-of-file sentinel token
+    Eof,
+    /// Special token used for lookahead propagation in LALR construction
+    Special,
+}
+
+impl From<TokenType> for InternalToken {
+    fn from(token: TokenType) -> Self {
+        Self::User(token)
+    }
+}
+
 /// Represents an LR(0) item: a grammar rule with a position marker (dot)
 /// Example: "E -> E . + T" (rule for "E -> E + T" with dot before "+")
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -121,14 +140,14 @@ pub struct Lr1Item {
     pub rule: GrammarRuleId,
     /// Index into this grammar rule (position of the dot)
     pub index: usize,
-    /// Lookahead token type
-    pub lookahead: TokenType,
+    /// Lookahead token (can be user token, EOF, or special marker)
+    pub lookahead: InternalToken,
 }
 
 impl Lr1Item {
     /// Create a new LR(1) item
     #[must_use]
-    pub const fn new(rule: GrammarRuleId, index: usize, lookahead: TokenType) -> Self {
+    pub const fn new(rule: GrammarRuleId, index: usize, lookahead: InternalToken) -> Self {
         Self {
             rule,
             index,
@@ -136,6 +155,7 @@ impl Lr1Item {
         }
     }
 
+    #[must_use]
     pub fn closure<T: HasTokenType, A>(
         &self,
         grammar: &Grammar<T, A>,
@@ -156,12 +176,12 @@ impl Lr1Item {
             if let Some(GrammarItem::AstNode(node_type)) = components.get(index)
                 && let Some(generators) = generators.get(node_type)
             {
-                let lookaheads = match components.get(index + 1) {
-                    Some(GrammarItem::Token(token_type)) => vec![*token_type],
+                let lookaheads: Vec<InternalToken> = match components.get(index + 1) {
+                    Some(GrammarItem::Token(token_type)) => vec![InternalToken::User(*token_type)],
                     Some(GrammarItem::AstNode(node_type)) => first_sets
                         .get(node_type)
                         .cloned()
-                        .map(Vec::from_iter)
+                        .map(|set| set.into_iter().map(InternalToken::User).collect())
                         .unwrap_or_default(),
                     None => vec![lookahead],
                 };
@@ -258,14 +278,14 @@ pub struct LalrItem {
     pub rule: GrammarRuleId,
     /// Index into this grammar rule (position of the dot)
     pub index: usize,
-    /// Lookahead token types (merged from multiple LR(1) items with same core)
-    pub lookaheads: BTreeSet<TokenType>,
+    /// Lookahead tokens (merged from multiple LR(1) items with same core)
+    pub lookaheads: BTreeSet<InternalToken>,
 }
 
 impl LalrItem {
     /// Create a new LALR(1) item with multiple lookaheads
     #[must_use]
-    pub const fn new(rule: GrammarRuleId, index: usize, lookaheads: BTreeSet<TokenType>) -> Self {
+    pub const fn new(rule: GrammarRuleId, index: usize, lookaheads: BTreeSet<InternalToken>) -> Self {
         Self {
             rule,
             index,
